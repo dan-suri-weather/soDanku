@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#FFF6B8">
+<title>SoDANku</title>
+<!-- iPad/iPhone home screen: icon, name, full screen -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SoDANku">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>
+  // Apply dark mode before the page draws, so it doesn't flash yellow.
+  try {
+    if (JSON.parse(localStorage.getItem('sudoku.settings') || '{}').dark) document.documentElement.dataset.theme = 'dark';
+  } catch (e) {}
+</script>
+<style>
+  :root {
+    --bg: #FFF6B8;          /* light yellow */
+    --board: #FFFBE0;
+    --ink: #000;
+    --thin: #7a7a7a;
+    --related: #F2E48E;
+    --same: #E3CC52;
+    --selected: #CDB12A;
+    --error: #C62828;
+    --btn: #FFFBE0;
+  }
+  /* Dark mode: the light yellow becomes the ink, on a near-black background. */
+  :root[data-theme="dark"] {
+    --bg: #17160F;
+    --board: #201F16;
+    --ink: #FFF6B8;
+    --thin: #6E6A4E;
+    --related: #36331E;
+    --same: #5C5222;
+    --selected: #7D6C1C;
+    --error: #FF7A7A;
+    --btn: #201F16;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  button {
+    font: inherit; color: var(--ink); background: var(--btn);
+    border: 2px solid var(--ink); border-radius: 12px; cursor: pointer;
+  }
+  button:active { background: var(--related); }
+  .screen { display: none; flex: 1; min-height: 0; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); }
+  #credit {
+    flex: none; padding: 4px 8px; padding-bottom: max(4px, env(safe-area-inset-bottom));
+    color: var(--ink); text-align: center; white-space: nowrap; overflow: hidden; font-size: 12px;
+  }
+  .screen.active { display: flex; }
+
+  /* ---------- Menu ---------- */
+  #menu { flex-direction: column; align-items: center; justify-content: center; gap: 14px; overflow-y: auto; }
+  #menu h1 { font-size: clamp(40px, 9vmin, 72px); margin: 0 0 12px; letter-spacing: 2px; }
+  .menu-btn { width: min(360px, 100%); padding: 16px; font-size: 22px; font-weight: 600; }
+  .menu-btn small { display: block; font-size: 14px; font-weight: 400; margin-top: 2px; }
+  #continueBtn { background: var(--ink); color: var(--bg); }
+  .menu-row { display: flex; gap: 12px; width: min(360px, 100%); margin-top: 8px; }
+  .menu-row button { flex: 1; padding: 12px; font-size: 17px; }
+
+  /* ---------- Game ---------- */
+  #game { flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+  .topbar {
+    width: 100%; max-width: 560px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 18px;
+  }
+  .topbar button { padding: 6px 12px; font-size: 16px; }
+  #levelLabel { font-weight: 700; }
+  #timer { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 20px; }
+  .info { display: flex; gap: 14px; align-items: center; }
+  #mistakes { font-size: 15px; }
+  .play { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; }
+  .board-wrap { position: relative; width: var(--size); height: var(--size); }
+  #board {
+    width: 100%; height: 100%;
+    display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr);
+    border: 3px solid var(--ink); background: var(--board);
+  }
+  .cell {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    border-right: 1px solid var(--thin); border-bottom: 1px solid var(--thin);
+    font-size: calc(var(--size) / 9 * 0.62); line-height: 1; cursor: pointer;
+  }
+  .cell:nth-child(9n) { border-right: none; }
+  .cell:nth-child(n+73) { border-bottom: none; }
+  .cell.br { border-right: 2.5px solid var(--ink); }
+  .cell.bb { border-bottom: 2.5px solid var(--ink); }
+  .cell.given { font-weight: 700; }
+  .cell.user { font-weight: 400; }
+  .cell.related { background: var(--related); }
+  .cell.same { background: var(--same); }
+  .cell.selected { background: var(--selected); }
+  .cell.wrong { color: var(--error); }
+  .notes {
+    position: absolute; inset: 1px; display: grid;
+    grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+    font-size: calc(var(--size) / 9 * 0.3); font-weight: 600;
+  }
+  .notes span { display: flex; align-items: center; justify-content: center; }
+  .notes span.hl { background: var(--same); border-radius: 3px; font-weight: 800; }
+  #pauseOverlay, #loadingOverlay {
+    position: absolute; inset: 0; display: none; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; background: var(--board); border: 3px solid var(--ink);
+    font-size: 22px; font-weight: 600; text-align: center; padding: 16px;
+  }
+  #pauseOverlay button { padding: 12px 28px; font-size: 20px; }
+  .spinner {
+    width: 44px; height: 44px; border: 5px solid var(--related); border-top-color: var(--ink);
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .controls { width: var(--size); display: flex; flex-direction: column; gap: 12px; }
+  .tools { display: flex; gap: 10px; }
+  .tools button {
+    flex: 1; padding: 8px 4px; font-size: 15px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .tools svg { width: 26px; height: 26px; }
+  #notesBtn.on { background: var(--ink); color: var(--bg); }
+  #notesBtn .state { font-size: 12px; font-weight: 700; }
+  .pad { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; }
+  .pad button {
+    aspect-ratio: 2 / 3; font-size: calc(var(--size) / 9 * 0.7); padding: 0; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .pad button .left { font-size: 11px; font-weight: 400; }
+  .pad button.done { visibility: hidden; }
+
+  /* Size the board to fit phone portrait, tablet portrait and landscape. */
+  #game { --size: min(calc(100vw - 32px), calc(100vh - 315px), 620px); }
+  @media (orientation: landscape) and (min-width: 700px) {
+    #game { --size: min(calc(100vh - 125px), calc(100vw - 420px), 720px); }
+    .topbar { max-width: none; }
+    .play { flex-direction: row; justify-content: center; align-items: center; gap: 32px; }
+    .controls { width: min(360px, calc(100vw - var(--size) - 80px)); }
+    .pad { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .pad button { aspect-ratio: 1.15; font-size: 34px; }
+    .tools button { padding: 12px 4px; font-size: 16px; }
+  }
+
+  /* iPad: use the height left after Safari's bars and the iPad's own top/bottom strips. */
+  @supports (height: 100dvh) {
+    #game { --size: min(calc(100vw - 32px), calc(100dvh - 355px), 620px); }
+    @media (orientation: landscape) and (min-width: 700px) {
+      #game { --size: min(calc(100dvh - 165px), calc(100vw - 420px), 720px); }
+    }
+  }
+
+  /* ---------- Leaderboard ---------- */
+  #scores { flex-direction: column; align-items: center; gap: 14px; overflow-y: auto; }
+  #scores h2 { margin: 4px 0; font-size: 28px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .tabs button { padding: 8px 14px; font-size: 16px; }
+  .tabs button.on { background: var(--ink); color: var(--bg); }
+  table { border-collapse: collapse; width: min(420px, 100%); font-size: 19px; }
+  th, td { border-bottom: 1.5px solid var(--ink); padding: 10px 8px; text-align: left; }
+  td.t { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .empty { font-size: 17px; padding: 20px; text-align: center; }
+  .scores-actions { display: flex; gap: 12px; }
+  .scores-actions button { padding: 10px 18px; font-size: 16px; }
+
+  /* ---------- Dialog ---------- */
+  #dialog {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.35); padding: 16px; z-index: 10;
+  }
+  #dialog.show { display: flex; }
+  .dlg {
+    background: var(--bg); border: 3px solid var(--ink); border-radius: 18px; padding: 24px;
+    width: min(380px, 100%); text-align: center; display: flex; flex-direction: column; gap: 12px;
+  }
+  .dlg h3 { margin: 0; font-size: 26px; }
+  .dlg p { margin: 0; font-size: 18px; }
+  .dlg .big { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .dlg .btns { display: flex; gap: 10px; margin-top: 6px; }
+  .dlg .btns button { flex: 1; padding: 12px; font-size: 17px; }
+  .dlg .btns button.primary { background: var(--ink); color: var(--bg); }
+  .setting { display: flex; align-items: center; justify-content: space-between; font-size: 18px; text-align: left; gap: 12px; }
+  .setting input { width: 26px; height: 26px; accent-color: var(--ink); }
+</style>
+</head>
+<body>
+
+<!-- Menu -->
+<section id="menu" class="screen active">
+  <h1>SoDANku</h1>
+  <button id="continueBtn" class="menu-btn" style="display:none">Continue<small id="continueInfo"></small></button>
+  <button class="menu-btn" data-level="1">Easy</button>
+  <button class="menu-btn" data-level="2">Medium</button>
+  <button class="menu-btn" data-level="3">Hard</button>
+  <button class="menu-btn" data-level="4">Expert</button>
+  <button class="menu-btn" data-level="5">Extreme</button>
+  <div class="menu-row">
+    <button id="scoresBtn">Leaderboards</button>
+    <button id="settingsBtn">Settings</button>
+  </div>
+</section>
+
+<!-- Game -->
+<section id="game" class="screen">
+  <div class="topbar">
+    <button id="backBtn" aria-label="Menu">&#8249; Menu</button>
+    <span id="levelLabel"></span>
+    <div class="info">
+      <span id="mistakes"></span>
+      <span id="timer">00:00</span>
+      <button id="pauseBtn" aria-label="Pause">&#10074;&#10074;</button>
+    </div>
+  </div>
+  <div class="play">
+    <div class="board-wrap">
+      <div id="board"></div>
+      <div id="pauseOverlay"><div>Paused</div><button id="resumeBtn">Resume</button></div>
+      <div id="loadingOverlay"><div class="spinner"></div><div id="loadingText">Creating puzzle…</div></div>
+    </div>
+    <div class="controls">
+      <div class="tools">
+        <button id="undoBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          Undo
+        </button>
+        <button id="eraseBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+          Erase
+        </button>
+        <button id="notesBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span>Pencil <span class="state">OFF</span></span>
+        </button>
+      </div>
+      <div class="pad" id="pad"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Leaderboards -->
+<section id="scores" class="screen">
+  <h2>Leaderboards</h2>
+  <div class="tabs" id="tabs"></div>
+  <table id="scoreTable"></table>
+  <div class="scores-actions">
+    <button id="scoresBack">&#8249; Menu</button>
+    <button id="clearScores">Clear this level</button>
+  </div>
+</section>
+
+<footer id="credit">Inspired by https://www.sudokugames.org/, conceptualized by dan-suri-weather, coded by Claude Code V1.0</footer>
+
+<div id="dialog"><div class="dlg" id="dlgBody"></div></div>
+
+<script src="sudoku-engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  var LEVEL_NAMES = ['', 'Easy', 'Medium', 'Hard', 'Expert', 'Extreme'];
+  var KEY_GAME = 'sudoku.game', KEY_SCORES = 'sudoku.scores', KEY_SETTINGS = 'sudoku.settings', KEY_CACHE = 'sudoku.cache2';
+
+  // ---------- Storage helpers ----------
+  function load(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+  function save(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+  }
+  var settings = Object.assign({ showMistakes: true, highlightSame: true, dark: false }, load(KEY_SETTINGS, {}));
+
+  function applyTheme() {
+    document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').content = settings.dark ? '#17160F' : '#FFF6B8';
+    // Android wrapper: recolour the status and navigation bars to match.
+    try { if (window.AndroidApp) window.AndroidApp.setDark(!!settings.dark); } catch (e) {}
+  }
+  applyTheme();
+
+  // ---------- Puzzle generation (Web Worker when possible) ----------
+  var worker = null, reqId = 0, pending = {};
+  try {
+    worker = new Worker('sudoku-engine.js');
+    worker.onmessage = function (e) {
+      var cb = pending[e.data.id]; delete pending[e.data.id];
+      if (cb) cb(e.data.result);
+    };
+    worker.onerror = function () { worker = null; flushPendingSync(); };
+  } catch (e) { worker = null; }
+
+  var pendingArgs = {};
+  function requestPuzzle(level, cb) {
+    var id = ++reqId;
+    if (worker) {
+      pending[id] = cb; pendingArgs[id] = level;
+      worker.postMessage({ id: id, level: level, timeLimit: 25000 });
+    } else {
+      setTimeout(function () { cb(SudokuEngine.generate(level, 8000)); }, 30);
+    }
+  }
+  function flushPendingSync() {
+    Object.keys(pending).forEach(function (id) {
+      var cb = pending[id], lvl = pendingArgs[id]; delete pending[id];
+      setTimeout(function () { cb(SudokuEngine.generate(lvl, 8000)); }, 30);
+    });
+  }
+
+  // A ready-made puzzle per level is kept so new games start instantly.
+  var cache = load(KEY_CACHE, {});
+  var filling = {};
+  function refillCache(level) {
+    if (cache[level] || filling[level]) return;
+    filling[level] = true;
+    requestPuzzle(level, function (r) {
+      filling[level] = false;
+      cache[level] = { puzzle: r.puzzle, solution: r.solution };
+      save(KEY_CACHE, cache);
+      if (waitingFor === level) { waitingFor = 0; startWith(level, takeCached(level)); }
+    });
+  }
+  function takeCached(level) {
+    var p = cache[level]; delete cache[level]; save(KEY_CACHE, cache);
+    return p;
+  }
+  function warmCache() {
+    for (var l = 1; l <= 5; l++) refillCache(l);
+  }
+
+  // ---------- Game state ----------
+  var state = null;   // { level, puzzle, solution, values, notes, elapsed, mistakes, done }
+  var selected = -1, notesMode = false, undoStack = [];
+  var running = false, lastTick = 0, timerHandle = null, waitingFor = 0;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var boardEl = $('board'), padEl = $('pad');
+  var cells = [], padBtns = [];
+
+  // Build board cells.
+  for (var i = 0; i < 81; i++) {
+    var c = document.createElement('div');
+    c.className = 'cell';
+    if (i % 9 === 2 || i % 9 === 5) c.classList.add('br');
+    var r = (i / 9) | 0;
+    if (r === 2 || r === 5) c.classList.add('bb');
+    c.dataset.i = i;
+    boardEl.appendChild(c);
+    cells.push(c);
+  }
+  for (var d = 1; d <= 9; d++) {
+    var b = document.createElement('button');
+    b.innerHTML = d + '<span class="left"></span>';
+    b.dataset.d = d;
+    padEl.appendChild(b);
+    padBtns.push(b);
+  }
+
+  function show(id) {
+    document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('active', s.id === id); });
+  }
+
+  function fmt(sec) {
+    sec = Math.floor(sec);
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    var mm = (m < 10 ? '0' : '') + m, ss = (s < 10 ? '0' : '') + s;
+    return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+  }
+
+  // ---------- Timer ----------
+  function startTimer() {
+    if (running || !state || state.done) return;
+    running = true; lastTick = Date.now();
+    timerHandle = setInterval(tick, 250);
+    $('pauseOverlay').style.display = 'none';
+  }
+  function tick() {
+    var now = Date.now();
+    state.elapsed += (now - lastTick) / 1000;
+    lastTick = now;
+    $('timer').textContent = fmt(state.elapsed);
+  }
+  function stopTimer() {
+    if (!running) return;
+    tick();
+    running = false; clearInterval(timerHandle);
+    persist();
+  }
+  function pause() {
+    if (!state || state.done || !running) return;
+    stopTimer();
+    $('pauseOverlay').style.display = 'flex';
+  }
+
+  function persist() {
+    if (state && !state.done) save(KEY_GAME, state);
+  }
+  setInterval(function () { if (running) persist(); }, 5000);
+
+  // ---------- Starting games ----------
+  function newGame(level) {
+    show('game');
+    state = null; selected = -1; undoStack = [];
+    $('levelLabel').textContent = LEVEL_NAMES[level];
+    $('timer').textContent = '00:00';
+    $('mistakes').textContent = '';
+    $('pauseOverlay').style.display = 'none';
+    render();
+    var p = takeCached(level);
+    if (p) { startWith(level, p); return; }
+    waitingFor = level;
+    $('loadingText').textContent = level >= 4 ? 'Creating a tough puzzle…\nthis can take a few seconds' : 'Creating puzzle…';
+    $('loadingOverlay').style.display = 'flex';
+    refillCache(level);
+  }
+
+  function startWith(level, p) {
+    $('loadingOverlay').style.display = 'none';
+    state = {
+      level: level, puzzle: p.puzzle, solution: p.solution,
+      values: p.puzzle.slice(), notes: new Array(81).fill(0),
+      elapsed: 0, mistakes: 0, done: false
+    };
+    selected = -1; undoStack = [];
+    persist();
+    render();
+    startTimer();
+    refillCache(level);  // prepare the next one
+  }
+
+  function resumeGame() {
+    var g = load(KEY_GAME, null);
+    if (!g) return;
+    state = g; selected = -1; undoStack = [];
+    show('game');
+    $('levelLabel').textContent = LEVEL_NAMES[state.level];
+    $('timer').textContent = fmt(state.elapsed);
+    $('loadingOverlay').style.display = 'none';
+    render();
+    startTimer();
+  }
+
+  // ---------- Rendering ----------
+  function peers(a, b) {
+    var ra = (a / 9) | 0, ca = a % 9, rb = (b / 9) | 0, cb = b % 9;
+    return ra === rb || ca === cb || (((ra / 3) | 0) === ((rb / 3) | 0) && ((ca / 3) | 0) === ((cb / 3) | 0));
+  }
+
+  function render() {
+    var selVal = state && selected >= 0 ? state.values[selected] : 0;
+    for (var i = 0; i < 81; i++) {
+      var el = cells[i];
+      var cls = 'cell';
+      if (i % 9 === 2 || i % 9 === 5) cls += ' br';
+      var r = (i / 9) | 0;
+      if (r === 2 || r === 5) cls += ' bb';
+      if (!state) { el.className = cls; el.innerHTML = ''; continue; }
+      var v = state.values[i];
+      if (v) cls += state.puzzle[i] ? ' given' : ' user';
+      if (v && !state.puzzle[i] && settings.showMistakes && v !== state.solution[i]) cls += ' wrong';
+      if (selected >= 0) {
+        if (i === selected) cls += ' selected';
+        else if (settings.highlightSame && selVal && v === selVal) cls += ' same';
+        else if (peers(i, selected)) cls += ' related';
+      }
+      el.className = cls;
+      if (v) {
+        el.textContent = v;
+      } else if (state.notes[i]) {
+        var html = '<div class="notes">';
+        for (var d = 1; d <= 9; d++) {
+          var has = state.notes[i] & (1 << d);
+          html += '<span' + (has && settings.highlightSame && d === selVal ? ' class="hl"' : '') + '>' + (has ? d : '') + '</span>';
+        }
+        el.innerHTML = html + '</div>';
+      } else {
+        el.textContent = '';
+      }
+    }
+    // Number pad: hide digits that are fully (and correctly) placed.
+    for (var d2 = 1; d2 <= 9; d2++) {
+      var cnt = 0;
+      if (state) for (var k = 0; k < 81; k++) if (state.values[k] === d2 && state.values[k] === state.solution[k]) cnt++;
+      padBtns[d2 - 1].classList.toggle('done', cnt >= 9);
+      padBtns[d2 - 1].querySelector('.left').textContent = state ? 9 - cnt : '';
+    }
+    $('mistakes').textContent = state && settings.showMistakes ? 'Mistakes: ' + state.mistakes : '';
+    var nb = $('notesBtn');
+    nb.classList.toggle('on', notesMode);
+    nb.querySelector('.state').textContent = notesMode ? 'ON' : 'OFF';
+  }
+
+  // ---------- Moves ----------
+  function snapshot() {
+    undoStack.push({ values: state.values.slice(), notes: state.notes.slice(), sel: selected });
+    if (undoStack.length > 300) undoStack.shift();
+  }
+  function editable() {
+    return state && !state.done && running && selected >= 0 && !state.puzzle[selected];
+  }
+
+  function input(d) {
+    if (!editable()) return;
+    var i = selected;
+    if (notesMode) {
+      if (state.values[i]) return;
+      snapshot();
+      state.notes[i] ^= 1 << d;
+    } else {
+      if (state.values[i] === d) return;
+      snapshot();
+      state.values[i] = d;
+      state.notes[i] = 0;
+      if (d !== state.solution[i]) {
+        state.mistakes++;
+      } else {
+        // Clear this pencil mark from the row, column and box.
+        for (var k = 0; k < 81; k++) if (k !== i && peers(i, k)) state.notes[k] &= ~(1 << d);
+      }
+    }
+    render();
+    persist();
+    checkWin();
+  }
+
+  function erase() {
+    if (!editable()) return;
+    var i = selected;
+    if (!state.values[i] && !state.notes[i]) return;
+    snapshot();
+    state.values[i] = 0;
+    state.notes[i] = 0;
+    render(); persist();
+  }
+
+  function undo() {
+    if (!state || state.done || !running || !undoStack.length) return;
+    var s = undoStack.pop();
+    state.values = s.values; state.notes = s.notes; selected = s.sel;
+    render(); persist();
+  }
+
+  function checkWin() {
+    for (var i = 0; i < 81; i++) if (state.values[i] !== state.solution[i]) return;
+    stopTimer();
+    state.done = true;
+    try { localStorage.removeItem(KEY_GAME); } catch (e) {}
+    var time = Math.round(state.elapsed);
+    var scores = load(KEY_SCORES, {});
+    var list = scores[state.level] || [];
+    var entry = { t: time, date: new Date().toISOString().slice(0, 10), id: Date.now() };
+    list.push(entry);
+    list.sort(function (a, b) { return a.t - b.t || a.id - b.id; });
+    list = list.slice(0, 10);
+    scores[state.level] = list;
+    save(KEY_SCORES, scores);
+    var rank = list.indexOf(entry) + 1;
+    selected = -1; render();
+    var lvl = state.level;
+    dialog(
+      '<h3>Solved!</h3><p>' + LEVEL_NAMES[lvl] + '</p><div class="big">' + fmt(time) + '</div>' +
+      '<p>' + (rank ? (rank === 1 ? 'New best time!' : 'Number ' + rank + ' on the leaderboard') : 'Not in the top 10 this time') + '</p>',
+      [['Menu', function () { goMenu(); }], ['New game', function () { newGame(lvl); }, true]]
+    );
+  }
+
+  // ---------- Dialog ----------
+  function dialog(html, buttons) {
+    var body = $('dlgBody');
+    body.innerHTML = html + '<div class="btns"></div>';
+    var row = body.querySelector('.btns');
+    buttons.forEach(function (b) {
+      var el = document.createElement('button');
+      el.textContent = b[0];
+      if (b[2]) el.className = 'primary';
+      el.onclick = function () { $('dialog').classList.remove('show'); b[1](); };
+      row.appendChild(el);
+    });
+    $('dialog').classList.add('show');
+  }
+  function dialogOpen() { return $('dialog').classList.contains('show'); }
+
+  // ---------- Menu & leaderboard ----------
+  function goMenu() {
+    if (state && !state.done) stopTimer();
+    waitingFor = 0;
+    var g = load(KEY_GAME, null);
+    var cb = $('continueBtn');
+    if (g) {
+      cb.style.display = '';
+      $('continueInfo').textContent = LEVEL_NAMES[g.level] + ' · ' + fmt(g.elapsed);
+    } else cb.style.display = 'none';
+    show('menu');
+  }
+
+  var scoresLevel = 1;
+  function showScores(level) {
+    scoresLevel = level || scoresLevel;
+    var tabs = $('tabs'); tabs.innerHTML = '';
+    for (var l = 1; l <= 5; l++) {
+      var b = document.createElement('button');
+      b.textContent = LEVEL_NAMES[l];
+      if (l === scoresLevel) b.className = 'on';
+      b.onclick = (function (lv) { return function () { showScores(lv); }; })(l);
+      tabs.appendChild(b);
+    }
+    var list = load(KEY_SCORES, {})[scoresLevel] || [];
+    var t = $('scoreTable');
+    if (!list.length) {
+      t.innerHTML = '<tr><td class="empty">No times yet for ' + LEVEL_NAMES[scoresLevel] + '.</td></tr>';
+    } else {
+      var html = '<tr><th>#</th><th>Time</th><th>Date</th></tr>';
+      list.forEach(function (e, n) {
+        var dt = new Date(e.date + 'T12:00:00');
+        html += '<tr><td>' + (n + 1) + '</td><td class="t">' + fmt(e.t) + '</td><td>' +
+          dt.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + '</td></tr>';
+      });
+      t.innerHTML = html;
+    }
+    show('scores');
+  }
+
+  function showSettings() {
+    dialog(
+      '<h3>Settings</h3>' +
+      '<label class="setting">Show mistakes in red<input type="checkbox" id="setMistakes"' + (settings.showMistakes ? ' checked' : '') + '></label>' +
+      '<label class="setting">Highlight matching numbers<input type="checkbox" id="setSame"' + (settings.highlightSame ? ' checked' : '') + '></label>' +
+      '<label class="setting">Dark mode<input type="checkbox" id="setDark"' + (settings.dark ? ' checked' : '') + '></label>',
+      [['Done', function () {}, true]]
+    );
+    $('setDark').onchange = function () { settings.dark = this.checked; save(KEY_SETTINGS, settings); applyTheme(); };
+    $('setMistakes').onchange = function () { settings.showMistakes = this.checked; save(KEY_SETTINGS, settings); };
+    $('setSame').onchange = function () { settings.highlightSame = this.checked; save(KEY_SETTINGS, settings); };
+  }
+
+  // ---------- Events ----------
+  document.querySelectorAll('[data-level]').forEach(function (b) {
+    b.onclick = function () {
+      var lvl = +b.dataset.level;
+      if (load(KEY_GAME, null)) {
+        dialog('<h3>Start a new game?</h3><p>Your unfinished game will be lost.</p>',
+          [['Cancel', function () {}], ['New game', function () { newGame(lvl); }, true]]);
+      } else newGame(lvl);
+    };
+  });
+  $('continueBtn').onclick = resumeGame;
+  $('scoresBtn').onclick = function () { showScores(); };
+  $('settingsBtn').onclick = showSettings;
+  $('scoresBack').onclick = goMenu;
+  $('clearScores').onclick = function () {
+    dialog('<h3>Clear times?</h3><p>Delete all ' + LEVEL_NAMES[scoresLevel] + ' leaderboard times.</p>',
+      [['Cancel', function () {}], ['Clear', function () {
+        var s = load(KEY_SCORES, {}); delete s[scoresLevel]; save(KEY_SCORES, s); showScores();
+      }, true]]);
+  };
+  $('backBtn').onclick = goMenu;
+  $('pauseBtn').onclick = pause;
+  $('resumeBtn').onclick = startTimer;
+  $('undoBtn').onclick = undo;
+  $('eraseBtn').onclick = erase;
+  $('notesBtn').onclick = function () { notesMode = !notesMode; render(); };
+  boardEl.addEventListener('pointerdown', function (e) {
+    var el = e.target.closest('.cell');
+    if (!el || !state || !running) return;
+    selected = +el.dataset.i;
+    render();
+  });
+  padEl.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (b) input(+b.dataset.d);
+  });
+
+  // Keyboard (handy when testing on a laptop).
+  document.addEventListener('keydown', function (e) {
+    if (!$('game').classList.contains('active') || dialogOpen()) return;
+    var k = e.key;
+    if (k >= '1' && k <= '9') { input(+k); return; }
+    if (k === 'Backspace' || k === 'Delete' || k === '0') { erase(); return; }
+    if (k === 'n' || k === 'N' || k === 'p' || k === 'P') { notesMode = !notesMode; render(); return; }
+    if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey)) { undo(); return; }
+    var moves = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 };
+    if (moves[k] && state && running) {
+      e.preventDefault();
+      if (selected < 0) selected = 40;
+      else {
+        var r = (selected / 9) | 0, c = selected % 9;
+        if (k === 'ArrowUp') r = (r + 8) % 9; if (k === 'ArrowDown') r = (r + 1) % 9;
+        if (k === 'ArrowLeft') c = (c + 8) % 9; if (k === 'ArrowRight') c = (c + 1) % 9;
+        selected = r * 9 + c;
+      }
+      render();
+    }
+  });
+
+  // Pause automatically when the app goes to the background.
+  document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); });
+  window.addEventListener('pagehide', function () { if (running) { tick(); persist(); } });
+
+  // Android back button (called by the app wrapper). Returns true if handled.
+  window.handleBack = function () {
+    if (dialogOpen()) { $('dialog').classList.remove('show'); return true; }
+    if (!$('menu').classList.contains('active')) { goMenu(); return true; }
+    return false;
+  };
+
+  // Shrink the credit line until it fits the screen width on one line.
+  function fitCredit() {
+    var el = $('credit'), size = 13;
+    el.style.fontSize = size + 'px';
+    while (el.scrollWidth > el.clientWidth && size > 5) {
+      size -= 0.25;
+      el.style.fontSize = size + 'px';
+    }
+  }
+  window.addEventListener('resize', fitCredit);
+  fitCredit();
+
+  goMenu();
+  warmCache();
+})();
+</script>
+<script>
+  // Keep a copy of the game on the iPad so it opens without internet.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+</script>
+</body>
+</html>
